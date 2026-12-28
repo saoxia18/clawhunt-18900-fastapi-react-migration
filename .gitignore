@@ -1,0 +1,14 @@
+.venv/
+node_modules/
+__pycache__/
+*.pyc
+*.db
+*.db-journal
+.DS_Store
+exports/
+evidence/runtime/
+evidence/clean_runs/run*/task/
+evidence/matrix/*/backend/
+dist/
+playwright-report/
+test-results/
