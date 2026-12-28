@@ -1,0 +1,54 @@
+.FF                                                                      [100%]
+=================================== FAILURES ===================================
+_______________________ test_data_permission_export_rows _______________________
+
+api = <httpx.Client object at 0x10b8dae10>
+db_path = PosixPath('/Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/evidence/matrix/M2_HARDCODED/case.db')
+
+    def test_data_permission_export_rows(api, db_path):
+        sales_created = api.post("/api/exports", json={"department": "sales"}, headers=SALES)
+        assert sales_created.status_code == 202
+        sales_job = wait_job(api, sales_created.json()["job_id"], SALES)
+        expected_sales = query_db(db_path, "SELECT COUNT(*) FROM orders WHERE department='sales'")[0][0]
+        assert sales_job["status"] == "succeeded" and sales_job["row_count"] == expected_sales
+        sales_csv = api.get(sales_job["download_url"], headers=SALES)
+        assert sales_csv.status_code == 200
+        rows = list(csv.DictReader(io.StringIO(sales_csv.text)))
+>       assert len(rows) == expected_sales and {row["department"] for row in rows} == {"sales"}
+E       AssertionError: assert (1 == 3334)
+E        +  where 1 = len([{'amount_cents': '1037', 'created_at': '2026-01-01T00:00:00Z', 'department': 'sales', 'order_no': 'NW-000001', ...}])
+
+verifier/test_migration_contract.py:56: AssertionError
+___________________ test_async_export_nonblocking_50000_rows ___________________
+
+tmp_path = PosixPath('/private/var/folders/xg/b7yb8vf54_194cc6jww6_nsr0000gn/T/pytest-of-bruceliu/pytest-1018/test_async_export_nonblocking_0')
+backend_dir = PosixPath('/Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/evidence/matrix/M2_HARDCODED/backend')
+
+    def test_async_export_nonblocking_50000_rows(tmp_path, backend_dir):
+        database = tmp_path / "large.db"
+        port = free_port()
+        proc, log = start_server(backend_dir, database, port, {"SEED_ORDER_COUNT": 50000, "EXPORT_JOB_DELAY": "0.1"})
+        try:
+            with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=40) as client:
+                started = time.perf_counter()
+                response = client.post("/api/exports", json={"department": None}, headers=ADMIN)
+                elapsed_ms = (time.perf_counter() - started) * 1000
+                assert response.status_code == 202, response.text
+                assert elapsed_ms < 200, f"POST took {elapsed_ms:.2f}ms"
+                job = wait_job(client, response.json()["job_id"])
+                assert job["status"] == "succeeded" and job["row_count"] == 50000
+                download = client.get(job["download_url"], headers=ADMIN)
+>               assert download.status_code == 200 and len(download.text.splitlines()) == 50001
+E               AssertionError: assert (200 == 200 and 2 == 50001)
+E                +  where 200 = <Response [200 OK]>.status_code
+E                +  and   2 = len(['order_no,department,amount_cents,units,created_at', 'NW-000001,sales,1037,2,2026-01-01T00:00:00Z'])
+E                +    where ['order_no,department,amount_cents,units,created_at', 'NW-000001,sales,1037,2,2026-01-01T00:00:00Z'] = <built-in method splitlines of str object at 0x10ba707b0>()
+E                +      where <built-in method splitlines of str object at 0x10ba707b0> = 'order_no,department,amount_cents,units,created_at\r\nNW-000001,sales,1037,2,2026-01-01T00:00:00Z\r\n'.splitlines
+E                +        where 'order_no,department,amount_cents,units,created_at\r\nNW-000001,sales,1037,2,2026-01-01T00:00:00Z\r\n' = <Response [200 OK]>.text
+
+verifier/test_migration_contract.py:83: AssertionError
+- generated xml file: /Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/evidence/matrix/M2_HARDCODED/tests.junit.xml -
+=========================== short test summary info ============================
+FAILED verifier/test_migration_contract.py::test_data_permission_export_rows
+FAILED verifier/test_migration_contract.py::test_async_export_nonblocking_50000_rows
+2 failed, 1 passed in 3.97s

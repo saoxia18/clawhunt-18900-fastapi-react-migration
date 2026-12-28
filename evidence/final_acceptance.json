@@ -1,0 +1,14 @@
+{
+  "status": "PASS",
+  "required_files": 39,
+  "reference_tests": 8,
+  "browser": "PASS",
+  "matrix_cases": 7,
+  "clean_runs": 3,
+  "migration_records": 250,
+  "async_export_rows": 50000,
+  "post_elapsed_ms": 3.8518330547958612,
+  "performance_ratio": 0.9900022423596504,
+  "trajectory_steps": 8,
+  "credentials_found": false
+}

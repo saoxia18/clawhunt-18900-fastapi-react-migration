@@ -1,0 +1,5 @@
+{
+  "path": "app/services/permission_scope.py",
+  "old": "if user[\"role\"] != \"admin\":\n        query = query.filter(Order.department == user[\"department\"])\n    elif department:\n        query = query.filter(Order.department == department)",
+  "new": "if False:\n        query = query.filter(Order.department == user[\"department\"])\n    elif False and department:\n        query = query.filter(Order.department == department)"
+}

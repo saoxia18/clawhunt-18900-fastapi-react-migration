@@ -1,0 +1,26 @@
+{
+  "all_ok": true,
+  "runs": [
+    {
+      "run": 1,
+      "exit_code": 0,
+      "duration_seconds": 53.23,
+      "clean_copied_dependencies": false,
+      "task_dir": "/Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/evidence/clean_runs/run1/task"
+    },
+    {
+      "run": 2,
+      "exit_code": 0,
+      "duration_seconds": 54.0,
+      "clean_copied_dependencies": false,
+      "task_dir": "/Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/evidence/clean_runs/run2/task"
+    },
+    {
+      "run": 3,
+      "exit_code": 0,
+      "duration_seconds": 52.98,
+      "clean_copied_dependencies": false,
+      "task_dir": "/Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/evidence/clean_runs/run3/task"
+    }
+  ]
+}

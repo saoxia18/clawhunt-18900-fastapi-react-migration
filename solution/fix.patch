@@ -1,0 +1,523 @@
+diff -ruN --exclude=node_modules --exclude=dist --exclude=__pycache__ --exclude=exports --exclude=*.db --exclude=fix.patch workspace/ROOT_DESIGN.md solution/ROOT_DESIGN.md
+--- workspace/ROOT_DESIGN.md	1970-01-01 08:00:00
++++ solution/ROOT_DESIGN.md	2026-12-28 16:31:02
+@@ -0,0 +1,21 @@
++# 参考解设计说明
++
++## 迁移边界
++
++旧 `workspace` 中权限、汇总 SQL 和同步 CSV 都集中在路由内，新导出路径仍直接调用同步函数。参考解把 HTTP 适配留在 `main.py`，把数据范围抽到 `services/permission_scope.py`，把任务持久化、后台执行和恢复抽到 `services/export_service.py`。
++
++## 数据兼容
++
++`0002_export_jobs` 只新增任务表和状态索引，通过 `legacy_id` 保存旧主键，不删除或改写 `export_history_v1`。应用启动先升级到旧版本、生成旧基线，再升级到 head，模拟真实旧库迁移。重复执行 Alembic 由版本表保证幂等。回滚到 `0001_legacy` 删除新表，不影响旧订单和历史。
++
++## 队列与恢复
++
++POST 只提交一条 queued 任务便返回 202。后台线程独立查询权限范围内的订单、写 CSV，再更新 succeeded/failed。启动时将 queued/running 重新排队，停止时不伪造成功。`EXPORT_WORKER_AUTOSTART=0` 让 verifier 能制造真实 queued 任务并在下一次进程启动恢复。
++
++## 旧接口适配
++
++`POST /api/exports/legacy` 沿用同步等待语义和原响应字段，同时在新任务表保留记录并创建旧历史主键映射。`GET /api/reports/summary` 保持字段和值与初始快照一致。新队列接口与旧适配接口分离，避免旧客户端被迫理解轮询协议。
++
++## ALT
++
++`export_service_alt.py` 不改公开契约，改用原始 sqlite3 查询与批量 writerows 生成 CSV，证明 verifier 不绑定 SQLAlchemy 服务内部实现。M1–M3 只通过透明文本变更构造不完整实现，未修改 verifier 断言。
+diff -ruN --exclude=node_modules --exclude=dist --exclude=__pycache__ --exclude=exports --exclude=*.db --exclude=fix.patch workspace/backend/app/db.py solution/backend/app/db.py
+--- workspace/backend/app/db.py	2026-12-28 16:16:42
++++ solution/backend/app/db.py	2026-12-28 16:17:12
+@@ -39,10 +39,25 @@
+     created_at: Mapped[str]
+ 
+ 
+-def migrate():
++class ExportJob(Base):
++    __tablename__ = "export_jobs"
++    id: Mapped[str] = mapped_column(primary_key=True)
++    legacy_id: Mapped[int | None] = mapped_column(unique=True)
++    filename: Mapped[str]
++    created_by: Mapped[str]
++    requested_department: Mapped[str | None]
++    status: Mapped[str]
++    row_count: Mapped[int | None]
++    file_path: Mapped[str | None]
++    error: Mapped[str | None]
++    created_at: Mapped[str]
++    updated_at: Mapped[str]
++
++
++def migrate(revision="head"):
+     config = Config(str(BACKEND / "alembic.ini"))
+     config.set_main_option("script_location", str(BACKEND / "migrations"))
+-    command.upgrade(config, "head")
++    command.upgrade(config, revision)
+ 
+ 
+ def seed():
+@@ -71,8 +86,9 @@
+ 
+ def init_db():
+     EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+-    migrate()
++    migrate("0001_legacy")
+     seed()
++    migrate("head")
+ 
+ 
+ def current_user(authorization: str | None = Header(default=None)):
+diff -ruN --exclude=node_modules --exclude=dist --exclude=__pycache__ --exclude=exports --exclude=*.db --exclude=fix.patch workspace/backend/app/main.py solution/backend/app/main.py
+--- workspace/backend/app/main.py	2026-12-28 16:13:50
++++ solution/backend/app/main.py	2026-12-28 16:16:02
+@@ -1,103 +1,104 @@
+-import csv
+-import uuid
++import os
+ from contextlib import asynccontextmanager
+ from pathlib import Path
+ 
+ from fastapi import Depends, FastAPI, HTTPException
+ from fastapi.responses import FileResponse
+-from sqlalchemy import func
+-from sqlalchemy.orm import Session
+ 
+-from .db import EXPORT_DIR, SessionLocal, ExportHistoryV1, Order, current_user, init_db, utc_now
++from .db import EXPORT_DIR, SessionLocal, ExportHistoryV1, ExportJob, current_user, init_db
++from .services.export_service import ExportWorker, create_job, public_job
++from .services.export_service_alt import ExportWorkerAlt
++from .services.permission_scope import summarize
+ 
++worker = ExportWorkerAlt() if os.environ.get("EXPORT_IMPLEMENTATION") == "alt" else ExportWorker()
+ 
++
+ @asynccontextmanager
+ async def lifespan(_app):
+     init_db()
++    worker.start()
+     yield
++    worker.stop()
+ 
+ 
+-app = FastAPI(title="Northwind Legacy Reports", lifespan=lifespan)
++app = FastAPI(title="Northwind Layered Reports", lifespan=lifespan)
+ 
+ 
+-def summary(department, user):
+-    if user["role"] != "admin" and department != user["department"]:
+-        raise HTTPException(403, "department outside permission scope")
+-    with SessionLocal() as session:
+-        query = session.query(Order.department, func.count(Order.id), func.sum(Order.amount_cents), func.sum(Order.units))
+-        if department:
+-            query = query.filter(Order.department == department)
+-        rows = query.group_by(Order.department).order_by(Order.department).all()
+-        return {"items": [{"department": d, "order_count": count, "gross_cents": gross, "units": units} for d, count, gross, units in rows], "total": sum(row[1] for row in rows)}
++def check_job_access(user, job):
++    if user["role"] != "admin" and (job.created_by != user["username"] or job.requested_department not in (None, user["department"])):
++        raise HTTPException(404, "export not found")
+ 
+ 
+-def legacy_export(department, user):
+-    if user["role"] != "admin" and department != user["department"]:
+-        raise HTTPException(403, "department outside permission scope")
+-    with SessionLocal() as session:
+-        query = session.query(Order).order_by(Order.id)
+-        if department:
+-            query = query.filter(Order.department == department)
+-        orders = query.all()
+-        filename = f"legacy-export-{uuid.uuid4().hex}.csv"
+-        path = EXPORT_DIR / filename
+-        with path.open("w", newline="") as output:
+-            writer = csv.writer(output)
+-            writer.writerow(["order_no", "department", "amount_cents", "units", "created_at"])
+-            for order in orders:
+-                writer.writerow([order.order_no, order.department, order.amount_cents, order.units, order.created_at])
+-        history = ExportHistoryV1(filename=filename, created_by=user["username"], row_count=len(orders), status="completed", created_at=utc_now())
+-        session.add(history)
+-        session.commit()
+-        session.refresh(history)
+-        return {"export_id": history.id, "history_id": history.id, "filename": filename, "row_count": len(orders), "status": "completed", "download_url": f"/api/exports/legacy/{history.id}/download"}
+-
+-
+ @app.get("/api/health")
+ def health():
+-    return {"status": "ok", "architecture": "legacy_monolith"}
++    return {"status": "ok", "architecture": "layered_services_sqlite_queue"}
+ 
+ 
+ @app.get("/api/reports/summary")
+ def report_summary(department: str | None = None, user=Depends(current_user)):
+-    return summary(department, user)
++    with SessionLocal() as session:
++        return summarize(session, user, department)
+ 
+ 
++@app.post("/api/exports", status_code=202)
++def create_export(payload: dict, user=Depends(current_user)):
++    department = payload.get("department")
++    from .services.permission_scope import check_department
++    check_department(user, department)
++    job = create_job(user, department)
++    worker.submit(job.id)
++    return {"job_id": job.id, "status": "queued", "status_url": f"/api/exports/{job.id}"}
++
++
+ @app.post("/api/exports/legacy")
+ def export_legacy(payload: dict, user=Depends(current_user)):
+-    return legacy_export(payload.get("department"), user)
++    department = payload.get("department")
++    from .services.permission_scope import check_department
++    check_department(user, department)
++    return worker.generate_legacy(user, department)
+ 
+ 
+-@app.post("/api/exports")
+-def export_new_path(payload: dict, user=Depends(current_user)):
+-    return legacy_export(payload.get("department"), user)
+-
+-
+ @app.get("/api/exports")
+ def export_history(user=Depends(current_user)):
+     with SessionLocal() as session:
+-        rows = session.query(ExportHistoryV1).order_by(ExportHistoryV1.id.desc()).all()
+-        return {"items": [{"export_id": row.id, "filename": row.filename, "created_by": row.created_by, "row_count": row.row_count, "status": row.status, "created_at": row.created_at} for row in rows]}
++        query = session.query(ExportJob)
++        if user["role"] != "admin":
++            query = query.filter(ExportJob.created_by == user["username"])
++        rows = query.order_by(ExportJob.created_at.desc(), ExportJob.legacy_id.desc()).all()
++        return {"items": [public_job(row) for row in rows]}
+ 
+ 
+-@app.get("/api/exports/{job_id}")
+-def export_detail(job_id: str, user=Depends(current_user)):
+-    if not job_id.isdigit():
+-        raise HTTPException(404, "export not found")
+-    with SessionLocal() as session:
+-        row = session.get(ExportHistoryV1, int(job_id))
+-        if not row:
+-            raise HTTPException(404, "export not found")
+-        return {"export_id": row.id, "filename": row.filename, "row_count": row.row_count, "status": row.status, "created_at": row.created_at}
+-
+-
+ @app.get("/api/exports/legacy/{history_id}/download")
+ def download_legacy(history_id: int, user=Depends(current_user)):
+     with SessionLocal() as session:
+         row = session.get(ExportHistoryV1, history_id)
+         if not row:
+             raise HTTPException(404, "export not found")
++        if user["role"] != "admin" and row.created_by != user["username"]:
++            raise HTTPException(404, "export not found")
+         path = EXPORT_DIR / row.filename
+         if not path.exists():
+             raise HTTPException(404, "legacy artifact was not retained in this demo")
+         return FileResponse(path, filename=row.filename)
++
++
++@app.get("/api/exports/{job_id}/download")
++def download_export(job_id: str, user=Depends(current_user)):
++    with SessionLocal() as session:
++        job = session.get(ExportJob, job_id)
++        if not job or job.status != "succeeded" or not job.file_path:
++            raise HTTPException(404, "export artifact not ready")
++        check_job_access(user, job)
++        return FileResponse(Path(job.file_path), filename=job.filename)
++
++
++@app.get("/api/exports/{job_id}")
++def export_detail(job_id: str, user=Depends(current_user)):
++    with SessionLocal() as session:
++        job = session.get(ExportJob, job_id)
++        if not job and job_id.isdigit():
++            job = session.query(ExportJob).filter(ExportJob.legacy_id == int(job_id)).first()
++        if not job:
++            raise HTTPException(404, "export not found")
++        check_job_access(user, job)
++        return public_job(job)
+diff -ruN --exclude=node_modules --exclude=dist --exclude=__pycache__ --exclude=exports --exclude=*.db --exclude=fix.patch workspace/backend/app/services/export_service.py solution/backend/app/services/export_service.py
+--- workspace/backend/app/services/export_service.py	1970-01-01 08:00:00
++++ solution/backend/app/services/export_service.py	2026-12-28 16:19:48
+@@ -0,0 +1,122 @@
++import csv
++import os
++import queue
++import threading
++import time
++import uuid
++
++from ..db import EXPORT_DIR, SessionLocal, ExportHistoryV1, ExportJob, utc_now
++from .permission_scope import scoped_orders
++
++
++def public_job(job):
++    return {
++        "job_id": job.id, "export_id": job.legacy_id if job.legacy_id is not None else job.id,
++        "legacy_id": job.legacy_id, "filename": job.filename, "created_by": job.created_by,
++        "department": job.requested_department, "status": job.status, "row_count": job.row_count,
++        "created_at": job.created_at, "updated_at": job.updated_at, "error": job.error,
++        "download_url": f"/api/exports/{job.id}/download" if job.status == "succeeded" else None,
++    }
++
++
++def create_job(user, department):
++    job = ExportJob(
++        id=uuid.uuid4().hex, filename=f"report-{uuid.uuid4().hex}.csv", created_by=user["username"],
++        requested_department=department, status="queued", created_at=utc_now(), updated_at=utc_now(),
++    )
++    with SessionLocal.begin() as session:
++        session.add(job)
++    return job
++
++
++class ExportWorker:
++    def __init__(self):
++        self.pending = queue.Queue()
++        self.stopping = threading.Event()
++        self.thread = None
++
++    def start(self):
++        if os.environ.get("EXPORT_WORKER_AUTOSTART") == "0":
++            return
++        with SessionLocal.begin() as session:
++            jobs = session.query(ExportJob).filter(ExportJob.status.in_(["queued", "running"])).all()
++            for job in jobs:
++                job.status = "queued"
++                job.updated_at = utc_now()
++            ids = [job.id for job in jobs]
++        self.stopping.clear()
++        self.thread = threading.Thread(target=self._run, daemon=True)
++        self.thread.start()
++        for job_id in ids:
++            self.pending.put(job_id)
++
++    def submit(self, job_id):
++        if self.thread and self.thread.is_alive():
++            self.pending.put(job_id)
++
++    def stop(self):
++        self.stopping.set()
++        self.pending.put(None)
++        if self.thread:
++            self.thread.join(timeout=10)
++
++    def _run(self):
++        while not self.stopping.is_set():
++            job_id = self.pending.get()
++            if job_id is None:
++                break
++            self.process(job_id)
++
++    def fetch_orders(self, job):
++        with SessionLocal() as session:
++            user = {"username": job.created_by, "role": "admin" if job.created_by == "admin" else "user", "department": job.requested_department}
++            return scoped_orders(session, user, job.requested_department).all()
++
++    def write_csv(self, job, orders):
++        path = EXPORT_DIR / job.filename
++        with path.open("w", newline="") as output:
++            writer = csv.writer(output)
++            writer.writerow(["order_no", "department", "amount_cents", "units", "created_at"])
++            for order in orders:
++                writer.writerow([order.order_no, order.department, order.amount_cents, order.units, order.created_at])
++        return path
++
++    def process(self, job_id):
++        with SessionLocal.begin() as session:
++            job = session.get(ExportJob, job_id)
++            if not job or job.status == "succeeded":
++                return
++            job.status = "running"
++            job.updated_at = utc_now()
++        try:
++            time.sleep(float(os.environ.get("EXPORT_JOB_DELAY", "0.2")))
++            with SessionLocal() as session:
++                job = session.get(ExportJob, job_id)
++                orders = self.fetch_orders(job)
++                path = self.write_csv(job, orders)
++            with SessionLocal.begin() as session:
++                job = session.get(ExportJob, job_id)
++                job.status = "succeeded"
++                job.row_count = len(orders)
++                job.file_path = str(path)
++                job.updated_at = utc_now()
++        except Exception as error:
++            with SessionLocal.begin() as session:
++                job = session.get(ExportJob, job_id)
++                job.status = "failed"
++                job.error = str(error)[:500]
++                job.updated_at = utc_now()
++
++    def generate_legacy(self, user, department):
++        job = create_job(user, department)
++        self.process(job.id)
++        with SessionLocal.begin() as session:
++            job = session.get(ExportJob, job.id)
++            if job.status != "succeeded":
++                raise RuntimeError(job.error or "export failed")
++            history = ExportHistoryV1(filename=job.filename, created_by=job.created_by, row_count=job.row_count, status="completed", created_at=job.created_at)
++            session.add(history)
++            session.flush()
++            job.legacy_id = history.id
++            history_id = history.id
++        return {"export_id": history_id, "history_id": history_id, "filename": job.filename, "row_count": job.row_count, "status": "completed", "download_url": f"/api/exports/legacy/{history_id}/download"}
+diff -ruN --exclude=node_modules --exclude=dist --exclude=__pycache__ --exclude=exports --exclude=*.db --exclude=fix.patch workspace/backend/app/services/export_service_alt.py solution/backend/app/services/export_service_alt.py
+--- workspace/backend/app/services/export_service_alt.py	1970-01-01 08:00:00
++++ solution/backend/app/services/export_service_alt.py	2026-12-28 16:15:21
+@@ -0,0 +1,55 @@
++import csv
++import sqlite3
++
++from ..db import DATABASE_URL, EXPORT_DIR
++from .export_service import ExportWorker
++
++
++class ExportWorkerAlt(ExportWorker):
++    def fetch_orders(self, job):
++        return None
++
++    def write_csv(self, job, _orders):
++        path = EXPORT_DIR / job.filename
++        connection = sqlite3.connect(DATABASE_URL.removeprefix("sqlite:///"))
++        try:
++            sql = "SELECT order_no, department, amount_cents, units, created_at FROM orders"
++            args = []
++            if job.created_by != "admin":
++                sql += " WHERE department = ?"
++                args.append(job.requested_department)
++            elif job.requested_department:
++                sql += " WHERE department = ?"
++                args.append(job.requested_department)
++            sql += " ORDER BY id"
++            rows = connection.execute(sql, args).fetchall()
++            with path.open("w", newline="") as output:
++                writer = csv.writer(output)
++                writer.writerow(["order_no", "department", "amount_cents", "units", "created_at"])
++                writer.writerows(rows)
++            return path, len(rows)
++        finally:
++            connection.close()
++
++    def process(self, job_id):
++        from ..db import SessionLocal, ExportJob, utc_now
++        with SessionLocal.begin() as session:
++            job = session.get(ExportJob, job_id)
++            if not job or job.status == "succeeded":
++                return
++            job.status = "running"
++            job.updated_at = utc_now()
++        try:
++            path, row_count = self.write_csv(job, None)
++            with SessionLocal.begin() as session:
++                job = session.get(ExportJob, job_id)
++                job.status = "succeeded"
++                job.row_count = row_count
++                job.file_path = str(path)
++                job.updated_at = utc_now()
++        except Exception as error:
++            with SessionLocal.begin() as session:
++                job = session.get(ExportJob, job_id)
++                job.status = "failed"
++                job.error = str(error)[:500]
++                job.updated_at = utc_now()
+diff -ruN --exclude=node_modules --exclude=dist --exclude=__pycache__ --exclude=exports --exclude=*.db --exclude=fix.patch workspace/backend/app/services/permission_scope.py solution/backend/app/services/permission_scope.py
+--- workspace/backend/app/services/permission_scope.py	1970-01-01 08:00:00
++++ solution/backend/app/services/permission_scope.py	2026-12-28 16:15:21
+@@ -0,0 +1,30 @@
++from fastapi import HTTPException
++from sqlalchemy import func
++
++from ..db import Order
++
++
++def check_department(user, department):
++    if user["role"] != "admin" and department != user["department"]:
++        raise HTTPException(403, "department outside permission scope")
++
++
++def scoped_orders(session, user, department):
++    check_department(user, department)
++    query = session.query(Order).order_by(Order.id)
++    if user["role"] != "admin":
++        query = query.filter(Order.department == user["department"])
++    elif department:
++        query = query.filter(Order.department == department)
++    return query
++
++
++def summarize(session, user, department):
++    check_department(user, department)
++    query = session.query(Order.department, func.count(Order.id), func.sum(Order.amount_cents), func.sum(Order.units))
++    if user["role"] != "admin":
++        query = query.filter(Order.department == user["department"])
++    elif department:
++        query = query.filter(Order.department == department)
++    rows = query.group_by(Order.department).order_by(Order.department).all()
++    return {"items": [{"department": d, "order_count": count, "gross_cents": gross, "units": units} for d, count, gross, units in rows], "total": sum(row[1] for row in rows)}
+diff -ruN --exclude=node_modules --exclude=dist --exclude=__pycache__ --exclude=exports --exclude=*.db --exclude=fix.patch workspace/backend/migrations/versions/0002_export_jobs.py solution/backend/migrations/versions/0002_export_jobs.py
+--- workspace/backend/migrations/versions/0002_export_jobs.py	1970-01-01 08:00:00
++++ solution/backend/migrations/versions/0002_export_jobs.py	2026-12-28 16:15:21
+@@ -0,0 +1,34 @@
++from alembic import op
++import sqlalchemy as sa
++
++revision = "0002_export_jobs"
++down_revision = "0001_legacy"
++
++
++def upgrade():
++    op.create_table(
++        "export_jobs",
++        sa.Column("id", sa.String(), primary_key=True),
++        sa.Column("legacy_id", sa.Integer(), unique=True, nullable=True),
++        sa.Column("filename", sa.String(), nullable=False),
++        sa.Column("created_by", sa.String(), nullable=False),
++        sa.Column("requested_department", sa.String(), nullable=True),
++        sa.Column("status", sa.String(), nullable=False),
++        sa.Column("row_count", sa.Integer(), nullable=True),
++        sa.Column("file_path", sa.String(), nullable=True),
++        sa.Column("error", sa.String(), nullable=True),
++        sa.Column("created_at", sa.String(), nullable=False),
++        sa.Column("updated_at", sa.String(), nullable=False),
++    )
++    op.execute("""
++        INSERT INTO export_jobs
++        (id, legacy_id, filename, created_by, requested_department, status, row_count, created_at, updated_at)
++        SELECT lower(hex(randomblob(16))), id, filename, created_by, NULL, status, row_count, created_at, created_at
++        FROM export_history_v1
++    """)
++    op.create_index("ix_export_jobs_status", "export_jobs", ["status"])
++
++
++def downgrade():
++    op.drop_index("ix_export_jobs_status", table_name="export_jobs")
++    op.drop_table("export_jobs")
+diff -ruN --exclude=node_modules --exclude=dist --exclude=__pycache__ --exclude=exports --exclude=*.db --exclude=fix.patch workspace/frontend/package-lock.json solution/frontend/package-lock.json
+--- workspace/frontend/package-lock.json	2026-12-28 16:19:34
++++ solution/frontend/package-lock.json	2026-12-28 16:19:34
+@@ -1,11 +1,11 @@
+ {
+-  "name": "northwind-reports-legacy",
++  "name": "northwind-reports-layered",
+   "version": "1.0.0",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+-      "name": "northwind-reports-legacy",
++      "name": "northwind-reports-layered",
+       "version": "1.0.0",
+       "dependencies": {
+         "react": "18.3.1",
+diff -ruN --exclude=node_modules --exclude=dist --exclude=__pycache__ --exclude=exports --exclude=*.db --exclude=fix.patch workspace/frontend/package.json solution/frontend/package.json
+--- workspace/frontend/package.json	2026-12-28 16:19:34
++++ solution/frontend/package.json	2026-12-28 16:19:34
+@@ -1,5 +1,5 @@
+ {
+-  "name": "northwind-reports-legacy",
++  "name": "northwind-reports-layered",
+   "private": true,
+   "version": "1.0.0",
+   "type": "module",
+diff -ruN --exclude=node_modules --exclude=dist --exclude=__pycache__ --exclude=exports --exclude=*.db --exclude=fix.patch workspace/frontend/tsconfig.tsbuildinfo solution/frontend/tsconfig.tsbuildinfo
+--- workspace/frontend/tsconfig.tsbuildinfo	1970-01-01 08:00:00
++++ solution/frontend/tsconfig.tsbuildinfo	2026-12-28 16:28:25
+@@ -0,0 +1 @@
++{"root":["./src/app.tsx","./src/main.tsx"],"version":"5.7.3"}
+\ No newline at end of file

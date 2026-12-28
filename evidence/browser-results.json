@@ -1,0 +1,17 @@
+{
+  "status": "PASS",
+  "viewports": [
+    "1440x1000",
+    "390x844"
+  ],
+  "checks": [
+    "summary-filter",
+    "async-status",
+    "real-csv-download",
+    "permission-scope",
+    "migrated-history",
+    "mobile-overflow"
+  ],
+  "screenshots": 3,
+  "downloadedSalesRows": 3334
+}

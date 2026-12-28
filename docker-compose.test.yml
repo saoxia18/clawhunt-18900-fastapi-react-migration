@@ -1,0 +1,5 @@
+services:
+  verifier:
+    build: .
+    image: northwind-reports-18900
+    init: true

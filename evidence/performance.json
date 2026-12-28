@@ -1,0 +1,9 @@
+{
+  "requests_per_batch": 100,
+  "batches": 7,
+  "seed_orders": 10000,
+  "legacy_p95_ms": 1.529458211734891,
+  "migrated_p95_ms": 1.514167059212923,
+  "ratio": 0.9900022423596504,
+  "maximum_ratio": 1.2
+}

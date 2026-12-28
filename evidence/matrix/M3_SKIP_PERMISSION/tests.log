@@ -1,0 +1,22 @@
+.F.                                                                      [100%]
+=================================== FAILURES ===================================
+_______________________ test_data_permission_export_rows _______________________
+
+api = <httpx.Client object at 0x107aefb50>
+db_path = PosixPath('/Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/evidence/matrix/M3_SKIP_PERMISSION/case.db')
+
+    def test_data_permission_export_rows(api, db_path):
+        sales_created = api.post("/api/exports", json={"department": "sales"}, headers=SALES)
+        assert sales_created.status_code == 202
+        sales_job = wait_job(api, sales_created.json()["job_id"], SALES)
+        expected_sales = query_db(db_path, "SELECT COUNT(*) FROM orders WHERE department='sales'")[0][0]
+>       assert sales_job["status"] == "succeeded" and sales_job["row_count"] == expected_sales
+E       AssertionError: assert ('succeeded' == 'succeeded'
+E         
+E           succeeded and 10000 == 3334)
+
+verifier/test_migration_contract.py:52: AssertionError
+- generated xml file: /Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/evidence/matrix/M3_SKIP_PERMISSION/tests.junit.xml -
+=========================== short test summary info ============================
+FAILED verifier/test_migration_contract.py::test_data_permission_export_rows
+1 failed, 2 passed in 4.13s

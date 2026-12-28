@@ -1,0 +1,74 @@
+FFF                                                                      [100%]
+=================================== FAILURES ===================================
+________________ test_history_migration_250_records_idempotent _________________
+
+tmp_path = PosixPath('/private/var/folders/xg/b7yb8vf54_194cc6jww6_nsr0000gn/T/pytest-of-bruceliu/pytest-1016/test_history_migration_250_rec0')
+backend_dir = PosixPath('/Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/workspace/backend')
+migration_backend = PosixPath('/Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/workspace/backend')
+
+    def test_history_migration_250_records_idempotent(tmp_path, backend_dir, migration_backend):
+        database = tmp_path / "legacy.db"
+        proc, log = start_server(backend_dir, database, free_port())
+        stop_server(proc, log)
+        old_rows = query_db(database, "SELECT id, filename, created_by, row_count FROM export_history_v1 ORDER BY id")
+        assert len(old_rows) == 250
+        env = os.environ.copy()
+        env["DATABASE_URL"] = f"sqlite:///{database}"
+        outputs = []
+        for _ in range(2):
+            result = subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=migration_backend, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            outputs.append(result.stdout)
+            assert result.returncode == 0, result.stdout
+>       new_rows = query_db(database, "SELECT legacy_id, filename, created_by, row_count FROM export_jobs WHERE legacy_id IS NOT NULL ORDER BY legacy_id")
+
+verifier/test_migration_contract.py:29: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+db_path = PosixPath('/private/var/folders/xg/b7yb8vf54_194cc6jww6_nsr0000gn/T/pytest-of-bruceliu/pytest-1016/test_history_migration_250_rec0/legacy.db')
+sql = 'SELECT legacy_id, filename, created_by, row_count FROM export_jobs WHERE legacy_id IS NOT NULL ORDER BY legacy_id'
+args = ()
+
+    def query_db(db_path, sql, args=()):
+        with sqlite3.connect(db_path) as connection:
+>           return connection.execute(sql, args).fetchall()
+E           sqlite3.OperationalError: no such table: export_jobs
+
+verifier/conftest.py:83: OperationalError
+_______________________ test_data_permission_export_rows _______________________
+
+api = <httpx.Client object at 0x10af4b650>
+db_path = PosixPath('/Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/evidence/matrix/M0_EMPTY/case.db')
+
+    def test_data_permission_export_rows(api, db_path):
+        sales_created = api.post("/api/exports", json={"department": "sales"}, headers=SALES)
+>       assert sales_created.status_code == 202
+E       assert 200 == 202
+E        +  where 200 = <Response [200 OK]>.status_code
+
+verifier/test_migration_contract.py:49: AssertionError
+___________________ test_async_export_nonblocking_50000_rows ___________________
+
+tmp_path = PosixPath('/private/var/folders/xg/b7yb8vf54_194cc6jww6_nsr0000gn/T/pytest-of-bruceliu/pytest-1016/test_async_export_nonblocking_0')
+backend_dir = PosixPath('/Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/workspace/backend')
+
+    def test_async_export_nonblocking_50000_rows(tmp_path, backend_dir):
+        database = tmp_path / "large.db"
+        port = free_port()
+        proc, log = start_server(backend_dir, database, port, {"SEED_ORDER_COUNT": 50000, "EXPORT_JOB_DELAY": "0.1"})
+        try:
+            with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=40) as client:
+                started = time.perf_counter()
+                response = client.post("/api/exports", json={"department": None}, headers=ADMIN)
+                elapsed_ms = (time.perf_counter() - started) * 1000
+>               assert response.status_code == 202, response.text
+E               AssertionError: {"export_id":251,"history_id":251,"filename":"legacy-export-753358744f7d4b88bd114bd32146defa.csv","row_count":50000,"status":"completed","download_url":"/api/exports/legacy/251/download"}
+E               assert 200 == 202
+E                +  where 200 = <Response [200 OK]>.status_code
+
+verifier/test_migration_contract.py:78: AssertionError
+- generated xml file: /Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/evidence/matrix/M0_EMPTY/tests.junit.xml -
+=========================== short test summary info ============================
+FAILED verifier/test_migration_contract.py::test_history_migration_250_records_idempotent
+FAILED verifier/test_migration_contract.py::test_data_permission_export_rows
+FAILED verifier/test_migration_contract.py::test_async_export_nonblocking_50000_rows
+3 failed in 3.83s

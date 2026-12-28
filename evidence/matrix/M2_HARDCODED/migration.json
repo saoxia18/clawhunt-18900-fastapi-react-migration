@@ -1,0 +1,10 @@
+{
+  "legacy_records": 250,
+  "migrated_records": 250,
+  "second_upgrade_exit": 0,
+  "field_by_field_match": true,
+  "statuses": {
+    "completed": 225,
+    "deleted": 25
+  }
+}

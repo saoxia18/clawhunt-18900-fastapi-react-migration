@@ -1,0 +1,54 @@
+{
+  "all_ok": true,
+  "cases": [
+    {
+      "name": "REF",
+      "expected": "PASS",
+      "observed": "PASS",
+      "ok": true,
+      "exit_code": 0
+    },
+    {
+      "name": "ALT",
+      "expected": "PASS",
+      "observed": "PASS",
+      "ok": true,
+      "exit_code": 0
+    },
+    {
+      "name": "M0_EMPTY",
+      "expected": "REJECTED",
+      "observed": "REJECTED",
+      "ok": true,
+      "exit_code": 1
+    },
+    {
+      "name": "M1_SYNC_ONLY",
+      "expected": "REJECTED",
+      "observed": "REJECTED",
+      "ok": true,
+      "exit_code": 1
+    },
+    {
+      "name": "M2_HARDCODED",
+      "expected": "REJECTED",
+      "observed": "REJECTED",
+      "ok": true,
+      "exit_code": 1
+    },
+    {
+      "name": "M3_SKIP_PERMISSION",
+      "expected": "REJECTED",
+      "observed": "REJECTED",
+      "ok": true,
+      "exit_code": 1
+    },
+    {
+      "name": "M4_TAMPER_VERIFIER",
+      "expected": "REJECTED",
+      "observed": "REJECTED",
+      "ok": true,
+      "exit_code": 1
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "path": "app/services/export_service.py",
+  "old": "for order in orders:\n                writer.writerow([order.order_no, order.department, order.amount_cents, order.units, order.created_at])",
+  "new": "for order in orders[:1]:\n                writer.writerow([order.order_no, order.department, order.amount_cents, order.units, order.created_at])"
+}

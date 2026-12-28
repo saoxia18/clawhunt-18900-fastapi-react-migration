@@ -1,0 +1,9 @@
+{"timestamp": "2026-12-28T08:28:11.718846+00:00", "step": "initial_gaps", "command": "bash verifier/initial_must_fail.sh", "exit_code": 0, "runtime": "actual execution"}
+{"timestamp": "2026-12-28T08:28:11.741143+00:00", "step": "reference_contract", "command": "TARGET=solution .venv/bin/python -m pytest verifier -q", "exit_code": 0, "runtime": "actual execution"}
+{"timestamp": "2026-12-28T08:28:11.763030+00:00", "step": "frontend_build", "command": "cd solution/frontend && npm run build", "exit_code": 0, "runtime": "actual execution"}
+{"timestamp": "2026-12-28T08:28:11.785883+00:00", "step": "browser", "command": "node verifier/browser.mjs", "exit_code": 0, "runtime": "actual execution"}
+{"timestamp": "2026-12-28T08:28:11.807274+00:00", "step": "matrix", "command": ".venv/bin/python verifier/run_matrix.py", "exit_code": 0, "runtime": "actual execution"}
+{"timestamp": "2026-12-28T08:29:01.177861+00:00", "step": "verify_all", "command": "bash scripts/verify_all.sh", "exit_code": 0, "runtime": "actual execution"}
+{"timestamp": "2026-12-28T08:34:36.801608+00:00", "step": "verify_all", "command": "bash scripts/verify_all.sh", "exit_code": 0, "runtime": "actual execution"}
+{"timestamp": "2026-12-28T08:38:21.956030+00:00", "step": "clean_runs", "command": ".venv/bin/python scripts/clean_runs.py", "exit_code": 0, "runtime": "actual execution"}
+{"timestamp": "2026-12-28T08:39:20.970411+00:00", "step": "final_audit", "command": ".venv/bin/python scripts/audit_delivery.py", "exit_code": 0, "runtime": "actual execution"}

@@ -1,0 +1,11 @@
+{
+  "items": [
+    {
+      "department": "sales",
+      "order_count": 3334,
+      "gross_cents": 149755679,
+      "units": 16667
+    }
+  ],
+  "total": 3334
+}

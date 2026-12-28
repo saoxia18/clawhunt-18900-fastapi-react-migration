@@ -1,0 +1,8 @@
+{
+  "seed_orders": 50000,
+  "post_status": 202,
+  "post_elapsed_ms": 3.8518330547958612,
+  "threshold_ms": 200,
+  "csv_lines": 50001,
+  "final_status": "succeeded"
+}

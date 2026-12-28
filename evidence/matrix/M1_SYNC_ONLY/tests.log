@@ -1,0 +1,39 @@
+.FF                                                                      [100%]
+=================================== FAILURES ===================================
+_______________________ test_data_permission_export_rows _______________________
+
+api = <httpx.Client object at 0x10703dc10>
+db_path = PosixPath('/Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/evidence/matrix/M1_SYNC_ONLY/case.db')
+
+    def test_data_permission_export_rows(api, db_path):
+        sales_created = api.post("/api/exports", json={"department": "sales"}, headers=SALES)
+>       assert sales_created.status_code == 202
+E       assert 200 == 202
+E        +  where 200 = <Response [200 OK]>.status_code
+
+verifier/test_migration_contract.py:49: AssertionError
+___________________ test_async_export_nonblocking_50000_rows ___________________
+
+tmp_path = PosixPath('/private/var/folders/xg/b7yb8vf54_194cc6jww6_nsr0000gn/T/pytest-of-bruceliu/pytest-1017/test_async_export_nonblocking_0')
+backend_dir = PosixPath('/Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/evidence/matrix/M1_SYNC_ONLY/backend')
+
+    def test_async_export_nonblocking_50000_rows(tmp_path, backend_dir):
+        database = tmp_path / "large.db"
+        port = free_port()
+        proc, log = start_server(backend_dir, database, port, {"SEED_ORDER_COUNT": 50000, "EXPORT_JOB_DELAY": "0.1"})
+        try:
+            with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=40) as client:
+                started = time.perf_counter()
+                response = client.post("/api/exports", json={"department": None}, headers=ADMIN)
+                elapsed_ms = (time.perf_counter() - started) * 1000
+>               assert response.status_code == 202, response.text
+E               AssertionError: {"export_id":251,"history_id":251,"filename":"report-f3c7f987d98d4c26aefae76a7a647945.csv","row_count":50000,"status":"completed","download_url":"/api/exports/legacy/251/download"}
+E               assert 200 == 202
+E                +  where 200 = <Response [200 OK]>.status_code
+
+verifier/test_migration_contract.py:78: AssertionError
+- generated xml file: /Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/evidence/matrix/M1_SYNC_ONLY/tests.junit.xml -
+=========================== short test summary info ============================
+FAILED verifier/test_migration_contract.py::test_data_permission_export_rows
+FAILED verifier/test_migration_contract.py::test_async_export_nonblocking_50000_rows
+2 failed, 1 passed in 4.03s

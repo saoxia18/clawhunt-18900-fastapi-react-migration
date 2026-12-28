@@ -1,0 +1,127 @@
+Using CPython 3.11.15
+Creating virtual environment at: .venv
+Activate with: source .venv/bin/activate
+Resolved 23 packages in 6ms
+Installed 23 packages in 18ms
+ + alembic==1.15.2
+ + annotated-types==0.9.0
+ + anyio==4.16.0
+ + certifi==2026.11.20
+ + click==8.5.1
+ + fastapi==0.115.12
+ + h11==0.16.0
+ + httpcore==1.0.9
+ + httpx==0.28.1
+ + idna==3.22
+ + iniconfig==2.3.1
+ + mako==1.4.3
+ + markupsafe==3.0.4
+ + packaging==26.4
+ + pluggy==1.7.0
+ + pydantic==2.14.4
+ + pydantic-core==2.50.5
+ + pytest==8.3.5
+ + sqlalchemy==2.0.40
+ + starlette==0.46.2
+ + typing-extensions==4.16.0
+ + typing-inspection==0.4.5
+ + uvicorn==0.34.2
+
+added 71 packages in 762ms
+
+7 packages are looking for funding
+  run `npm fund` for details
+npm warn install-scripts 3 packages have install scripts not yet covered by allowScripts:
+npm warn install-scripts   esbuild@0.24.2 (postinstall: node install.js)
+npm warn install-scripts   fsevents@2.3.2 (install: (install scripts present))
+npm warn install-scripts   fsevents@2.3.3 (install: (install scripts present))
+npm warn install-scripts
+npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+VERIFIER_MANIFEST: PASS (5 files)
+FF                                                                       [100%]
+=================================== FAILURES ===================================
+________________ test_history_migration_250_records_idempotent _________________
+
+tmp_path = PosixPath('/private/var/folders/xg/b7yb8vf54_194cc6jww6_nsr0000gn/T/pytest-of-bruceliu/pytest-1037/test_history_migration_250_rec0')
+backend_dir = PosixPath('/Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/evidence/clean_runs/run3/task/workspace/backend')
+migration_backend = PosixPath('/Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/evidence/clean_runs/run3/task/workspace/backend')
+
+    def test_history_migration_250_records_idempotent(tmp_path, backend_dir, migration_backend):
+        database = tmp_path / "legacy.db"
+        proc, log = start_server(backend_dir, database, free_port())
+        stop_server(proc, log)
+        old_rows = query_db(database, "SELECT id, filename, created_by, row_count FROM export_history_v1 ORDER BY id")
+        assert len(old_rows) == 250
+        env = os.environ.copy()
+        env["DATABASE_URL"] = f"sqlite:///{database}"
+        outputs = []
+        for _ in range(2):
+            result = subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=migration_backend, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            outputs.append(result.stdout)
+            assert result.returncode == 0, result.stdout
+>       new_rows = query_db(database, "SELECT legacy_id, filename, created_by, row_count FROM export_jobs WHERE legacy_id IS NOT NULL ORDER BY legacy_id")
+
+verifier/test_migration_contract.py:29: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+db_path = PosixPath('/private/var/folders/xg/b7yb8vf54_194cc6jww6_nsr0000gn/T/pytest-of-bruceliu/pytest-1037/test_history_migration_250_rec0/legacy.db')
+sql = 'SELECT legacy_id, filename, created_by, row_count FROM export_jobs WHERE legacy_id IS NOT NULL ORDER BY legacy_id'
+args = ()
+
+    def query_db(db_path, sql, args=()):
+        with sqlite3.connect(db_path) as connection:
+>           return connection.execute(sql, args).fetchall()
+E           sqlite3.OperationalError: no such table: export_jobs
+
+verifier/conftest.py:83: OperationalError
+___________________ test_async_export_nonblocking_50000_rows ___________________
+
+tmp_path = PosixPath('/private/var/folders/xg/b7yb8vf54_194cc6jww6_nsr0000gn/T/pytest-of-bruceliu/pytest-1037/test_async_export_nonblocking_0')
+backend_dir = PosixPath('/Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/evidence/clean_runs/run3/task/workspace/backend')
+
+    def test_async_export_nonblocking_50000_rows(tmp_path, backend_dir):
+        database = tmp_path / "large.db"
+        port = free_port()
+        proc, log = start_server(backend_dir, database, port, {"SEED_ORDER_COUNT": 50000, "EXPORT_JOB_DELAY": "0.1"})
+        try:
+            with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=40) as client:
+                started = time.perf_counter()
+                response = client.post("/api/exports", json={"department": None}, headers=ADMIN)
+                elapsed_ms = (time.perf_counter() - started) * 1000
+>               assert response.status_code == 202, response.text
+E               AssertionError: {"export_id":251,"history_id":251,"filename":"legacy-export-98015887f1df45dcac2355dc500f19d3.csv","row_count":50000,"status":"completed","download_url":"/api/exports/legacy/251/download"}
+E               assert 200 == 202
+E                +  where 200 = <Response [200 OK]>.status_code
+
+verifier/test_migration_contract.py:78: AssertionError
+=========================== short test summary info ============================
+FAILED verifier/test_migration_contract.py::test_history_migration_250_records_idempotent
+FAILED verifier/test_migration_contract.py::test_async_export_nonblocking_50000_rows
+2 failed in 4.27s
+INITIAL_MIGRATION_GAPS: REPRODUCED (expected non-zero pytest exit 1)
+........                                                                 [100%]
+- generated xml file: /Users/bruceliu/projects/clawhunt-agent/deliverables/18900/pkg/evidence/clean_runs/run3/task/evidence/reference.junit.xml -
+8 passed in 9.27s
+
+> northwind-reports-layered@1.0.0 build
+> tsc -b && vite build
+
+vite v6.1.0 building for production...
+transforming...
+✓ 27 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.50 kB │ gzip:  0.41 kB
+dist/assets/index-GkEX7kv5.css    4.23 kB │ gzip:  1.65 kB
+dist/assets/index-DG3WLRi5.js   150.07 kB │ gzip: 48.83 kB
+✓ built in 266ms
+BROWSER: PASS
+REF: expected=PASS observed=PASS ok=True
+ALT: expected=PASS observed=PASS ok=True
+M0_EMPTY: expected=REJECTED observed=REJECTED ok=True
+M1_SYNC_ONLY: expected=REJECTED observed=REJECTED ok=True
+M2_HARDCODED: expected=REJECTED observed=REJECTED ok=True
+M3_SKIP_PERMISSION: expected=REJECTED observed=REJECTED ok=True
+M4_TAMPER_VERIFIER: expected=REJECTED observed=REJECTED ok=True
+MATRIX: PASS
+OVERALL: PASS

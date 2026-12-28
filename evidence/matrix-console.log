@@ -1,0 +1,8 @@
+REF: expected=PASS observed=PASS ok=True
+ALT: expected=PASS observed=PASS ok=True
+M0_EMPTY: expected=REJECTED observed=REJECTED ok=True
+M1_SYNC_ONLY: expected=REJECTED observed=REJECTED ok=True
+M2_HARDCODED: expected=REJECTED observed=REJECTED ok=True
+M3_SKIP_PERMISSION: expected=REJECTED observed=REJECTED ok=True
+M4_TAMPER_VERIFIER: expected=REJECTED observed=REJECTED ok=True
+MATRIX: PASS
